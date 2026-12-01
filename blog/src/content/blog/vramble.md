@@ -157,7 +157,7 @@ The same `for` applies on the way down as on the way up, so a temperature hoveri
 
 ## Try it yourself
 
-1. Build it with Rust 1.89 or newer: `cargo install --git https://github.com/jbirdkerr/vramble`. Nothing CUDA-related is needed to build; at runtime it only needs the NVIDIA driver's `libnvidia-ml.so.1`.
+1. Download a tarball for x86_64 or aarch64 Linux from the [releases page](https://github.com/jbirdkerr/vramble/releases), or build it with Rust 1.89 or newer: `cargo install --git https://github.com/jbirdkerr/vramble --tag v0.2.1`. Nothing CUDA-related is needed to build; at runtime it only needs the NVIDIA driver's `libnvidia-ml.so.1`.
 2. Run `vramble check` to see what your card and driver support, then `vramble` for the dashboard.
 3. No NVIDIA card? `vramble --backend mock --mock-seed 1` runs the same dashboard on simulated GPUs.
 4. For graphs, run `vramble serve` and point Prometheus at port 9393. The repo has a scrape config and a hardened systemd unit in `deploy/`.
