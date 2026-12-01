@@ -12,7 +12,7 @@ My desktop has one NVIDIA card, an RTX 5060 Ti, and it spends a good part of the
 
 The other end of the scale is NVIDIA's DCGM exporter plus Prometheus plus Grafana. That's the right answer for a rack of GPUs, and far too much for one card under my desk.
 
-So I wrote something in between. **vramble** is one Rust binary that reads GPU telemetry through NVML, NVIDIA's management library, and does three things with it:
+So I built something in between. **vramble** is one Rust binary that reads GPU telemetry through NVML, NVIDIA's management library, and does three things with it:
 
 - a **live terminal dashboard**,
 - a **Prometheus exporter** for when I do want graphs,
@@ -67,7 +67,7 @@ An action can write a log line, run a shell command, or POST a webhook. With `fo
 
 I wrote a spec before any code, with four milestones: `snapshot`, then the dashboard, then the exporter, then recording and alerts. Each milestone had to end tagged, working, and checked on the real GPU. That checklist and its results live in the repo, in `docs/hardware-check.md`.
 
-The architecture rule I care most about is **one path to the GPU**. Exactly one component, the sampler, ever calls NVML. It polls on an interval and broadcasts each snapshot to whoever is listening: the dashboard, the exporter, the recorder, the alert engine.
+The architecture rule I care most about is **one path to the GPU**. Exactly one component (the sampler) ever calls NVML. It polls on an interval and broadcasts each snapshot to whoever is listening: the dashboard, the exporter, the recorder, the alert engine.
 
 ```text
             ┌───────────┐  Arc<Snapshot>  ┌─▶ dashboard
@@ -113,6 +113,14 @@ The payoff is in the exporter. A Prometheus scrape renders whatever snapshot is 
 
 The second rule is that **everything runs without a GPU**. The `Backend` trait has two implementations: the real NVML one and a mock that either replays a JSON fixture or runs a seeded random walk. Every test uses the mock, so CI runs on stock GitHub runners with no NVIDIA hardware at all. That includes `TestBackend` snapshot tests of the dashboard at 120×40 and 70×24, and the exporter's output going through `promtool check metrics`. The suite is 113 tests.
 
+## How I built it
+
+I'm newer to Rust than to the problem. I've spent years running services and watching dashboards, but I hadn't shipped a Rust binary. So I built vramble with Claude, Anthropic's coding assistant, writing most of the code.
+
+My job was the parts I know: the spec, the scope, and checking the result. Claude stopped after each milestone so I could check it on my own GPU before going on. I made the calls on what to cut (Kubernetes) and what not to build (a dedicated ntfy integration). Every place the build departs from the spec is written down with a reason in `docs/decisions.md`, so I can follow why the code is the way it is, even where I couldn't have written it myself yet.
+
+I've learned a fair bit of Rust from reading those decisions and the code behind them, which was part of the point.
+
 ## Numbers from my machine
 
 All of these come from the hardware checks, on WSL2 with driver 610.74:
@@ -122,7 +130,7 @@ All of these come from the hardware checks, on WSL2 with driver 610.74:
 - **The recorder** takes about **0.3 KB per sample** on one GPU. A synthetic day at 5 s with two GPUs and three processes comes to 3.9 MB, against a 50 MB budget in the spec.
 - **Alerts**: with a 5 s `for`, a rule fired once about 9 s after the load started (3 s of CUDA start-up plus the 5 s), and resolved once 6 s after it stopped. No repeats in between.
 
-That 31 MB needs a footnote. The spec set a 30 MB ceiling, and vramble on the mock backend uses about 4.5 MB. The other 26 MB or so is the WSL2 NVML driver: it loads `libcuda` and allocates around 19 MB during init, before vramble does anything. I measured vramble's own heap at about 0.2 MB, and tuning the allocator changed nothing. I expect native Linux to come in lower, but I don't have a native Linux box with an NVIDIA card to prove it.
+That 31 MB needs a footnote. The spec set a 30 MB ceiling, and vramble on the mock backend uses about 4.5 MB. The other 26 MB or so is the WSL2 NVML driver: it loads `libcuda` and allocates around 19 MB during init, before vramble does anything. vramble's own heap measures about 0.2 MB, and tuning the allocator changed nothing. I expect native Linux to come in lower, but I don't have a native Linux box with an NVIDIA card to prove it.
 
 ## The judgement calls
 
@@ -132,7 +140,7 @@ The spec described what I wanted. Building it showed where the real API disagree
 
 **WSL2 can't attribute memory to processes.** Under WSL2 the GPU sits behind Windows' display driver model, and NVML lists CUDA processes started inside WSL but reports their memory as "not available". `nvidia-smi` doesn't do better; it shows the same process as `[Not Found]`. vramble resolves the process name from `/proc` and shows `-` for memory. The exporter skips the per-process memory series entirely rather than publishing a 0 that someone would graph as real.
 
-**Metric names are API.** I wrote the Prometheus text format by hand instead of using a client library. Each scrape renders the latest snapshot from scratch, so a process that exits simply disappears on the next sample, and there's no registry to leak stale series. The throttle metric always exports all nine NVML reasons as 0 or 1, so series don't come and go as the card throttles, and `max by (reason)` just works.
+**Metric names are API.** vramble writes the Prometheus text format by hand instead of using a client library. Each scrape renders the latest snapshot from scratch, so a process that exits simply disappears on the next sample, and there's no registry to leak stale series. The throttle metric always exports all nine NVML reasons as 0 or 1, so series don't come and go as the card throttles, and `max by (reason)` just works.
 
 **Alerts need hysteresis in both directions.** Each rule and GPU pair moves through three states:
 
@@ -144,7 +152,7 @@ The spec described what I wanted. Building it showed where the real API disagree
 
 The same `for` applies on the way down as on the way up, so a temperature hovering around the threshold doesn't flap and send a notification every few seconds. Actions run on the two transitions and never on every sample. The engine takes the current time as an argument, so the tests drive it with a fake clock instead of sleeping.
 
-**A dependency advisory can raise your minimum Rust.** Midway through, `cargo deny` flagged the SQLite bundled with `rusqlite` 0.40 (RUSTSEC-2026-0459, uninitialized reads from a crafted WAL file). The fix needed `rusqlite` 0.41, which needs Rust 1.89. I raised the minimum supported Rust version rather than ship the vulnerable SQLite. Another advisory, `humantime` going unmaintained, I fixed by writing the 40-line duration parser I actually needed.
+**A dependency advisory can raise your minimum Rust.** Midway through, `cargo deny` flagged the SQLite bundled with `rusqlite` 0.40 (RUSTSEC-2026-0459, uninitialized reads from a crafted WAL file). The fix needed `rusqlite` 0.41, which needs Rust 1.89. The minimum supported Rust version went up rather than shipping the vulnerable SQLite. Another advisory, `humantime` going unmaintained, was fixed by replacing it with the 40-line duration parser vramble actually needed.
 
 **It never changes anything.** vramble reads; it never sets a power limit or a clock. Its systemd unit runs as a dynamic user with an empty capability set, a read-only filesystem, and no writable-and-executable memory, which is about as little as a service can be allowed to do and still read a GPU.
 
