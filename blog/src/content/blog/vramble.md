@@ -152,7 +152,7 @@ The spec described what I wanted. Building it showed where the real API disagree
 
 The same `for` applies on the way down as on the way up, so a temperature hovering around the threshold doesn't flap and send a notification every few seconds. Actions run on the two transitions and never on every sample. The engine takes the current time as an argument, so the tests drive it with a fake clock instead of sleeping.
 
-**A dependency advisory can raise your minimum Rust.** Midway through, `cargo deny` flagged the SQLite bundled with `rusqlite` 0.40 (RUSTSEC-2026-0459, uninitialized reads from a crafted WAL file). The fix needed `rusqlite` 0.41, which needs Rust 1.89. The minimum supported Rust version went up rather than shipping the vulnerable SQLite. Another advisory, `humantime` going unmaintained, was fixed by replacing it with the 40-line duration parser vramble actually needed.
+**A dependency advisory can raise your minimum Rust.** Midway through, `cargo deny` flagged the SQLite bundled with `rusqlite` 0.40 (RUSTSEC-2026-0459, uninitialized reads from a crafted WAL file). The fix needed `rusqlite` 0.41, which needs Rust 1.89. I raised the minimum supported Rust version rather than ship the vulnerable SQLite. Another advisory, `humantime` going unmaintained, was fixed by replacing it with the 40-line duration parser vramble actually needed.
 
 **It never changes anything.** vramble reads; it never sets a power limit or a clock. Its systemd unit runs as a dynamic user with an empty capability set, a read-only filesystem, and no writable-and-executable memory, which is about as little as a service can be allowed to do and still read a GPU.
 
