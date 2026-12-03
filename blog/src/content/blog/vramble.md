@@ -3,7 +3,7 @@ title: "vramble: Watching My GPU Without watch nvidia-smi"
 description: A single Rust binary that reads NVIDIA GPU telemetry and shows it as a terminal dashboard, serves it to Prometheus, or records it to SQLite, all testable on a machine with no GPU.
 pubDate: 2026-12-01
 tags: [rust, gpu, nvidia, prometheus, observability, wsl2]
-draft: true
+draft: false
 ---
 
 ## Why I built this
@@ -160,7 +160,7 @@ The same `for` applies on the way down as on the way up, so a temperature hoveri
 
 - **Other vendors.** It's NVIDIA only. The backend trait leaves room for AMD or Intel, but neither exists.
 - **More than one machine.** Aggregating across hosts is Prometheus's job, not vramble's.
-- **Kubernetes.** The first draft of the spec attributed GPU processes to pods. I dropped it, because this is a desktop tool and I don't run Kubernetes at home.
+- **Kubernetes.** The first draft of the spec attributed GPU processes to pods. I dropped it, because this is a desktop tool and I don't run GPU workloads on Kubernetes at home.
 - **Native Linux, verified.** Every hardware result above is from WSL2. The code doesn't care, but I haven't run it on bare-metal Linux with a real card.
 
 ## Try it yourself
