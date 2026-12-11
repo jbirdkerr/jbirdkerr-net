@@ -1,0 +1,11 @@
+# Requires the image controllers. Bootstrap (or re-bootstrap) with:
+#   flux bootstrap github ... --components-extra=image-reflector-controller,image-automation-controller
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: blog
+  namespace: flux-system
+spec:
+  image: ghcr.io/jbirdkerr/jbirdkerr-blog
+  interval: 2m
+  # Public package: no pull secret needed.

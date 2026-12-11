@@ -1,0 +1,137 @@
+name: Blog image (k8s)
+
+# Builds the Astro blog into an nginx image and pushes it to GHCR. Flux on the
+# home cluster picks up the new tag (infra/k8s/flux/), rolls it out, and this
+# workflow then waits for the new build to be live and purges Cloudflare.
+#
+# Runs alongside the GitHub Pages deploy in deploy.yml until DNS is cut over.
+#
+# Repo settings used (all optional; steps that need one skip when it's unset):
+#   vars.BLOG_K8S_URL                 e.g. https://next.jbirdkerr.net, later https://jbirdkerr.net
+#   vars.CLOUDFLARE_ZONE_ID           zone ID for jbirdkerr.net
+#   secrets.CLOUDFLARE_CACHE_PURGE_TOKEN  API token with only Zone > Cache Purge on that zone
+#   vars.PUBLIC_GISCUS_*              same values deploy.yml uses for the Pages build
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "blog/**"
+      - ".github/workflows/blog-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: blog-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/jbirdkerr/jbirdkerr-blog
+
+jobs:
+  image:
+    name: Build & push (arm64)
+    # Native arm64 runner: the Pis are arm64, so no QEMU emulation is needed.
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # Flux's ImagePolicy sorts on the trailing timestamp, so tags must be
+      # main-<short sha>-<unix time>. Commit time (not run time) keeps a re-run
+      # of an old commit from jumping ahead of newer builds.
+      - name: Compute image tag
+        id: tag
+        run: |
+          ts="$(git log -1 --format=%ct)"
+          echo "tag=main-${GITHUB_SHA::7}-${ts}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: blog
+          platforms: linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            PUBLIC_GISCUS_REPO=${{ vars.PUBLIC_GISCUS_REPO }}
+            PUBLIC_GISCUS_REPO_ID=${{ vars.PUBLIC_GISCUS_REPO_ID }}
+            PUBLIC_GISCUS_CATEGORY=${{ vars.PUBLIC_GISCUS_CATEGORY }}
+            PUBLIC_GISCUS_CATEGORY_ID=${{ vars.PUBLIC_GISCUS_CATEGORY_ID }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  rollout:
+    name: Wait for rollout & purge Cloudflare
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Wait for the cluster to serve this build
+        env:
+          SITE_URL: ${{ vars.BLOG_K8S_URL }}
+        run: |
+          if [ -z "$SITE_URL" ]; then
+            echo "BLOG_K8S_URL not set; skipping rollout check."
+            exit 0
+          fi
+          # Flux polls GHCR, commits the tag bump, then reconciles; allow ~20 minutes.
+          for i in $(seq 1 80); do
+            live="$(curl -fsS "${SITE_URL}/version.json?ts=$(date +%s)" | sed -n 's/.*"sha":"\([0-9a-f]*\)".*/\1/p' || true)"
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "Cluster is serving ${GITHUB_SHA}."
+              exit 0
+            fi
+            echo "[$i/80] live=${live:-unreachable}, waiting for ${GITHUB_SHA}..."
+            sleep 15
+          done
+          echo "::error::Timed out waiting for ${GITHUB_SHA} at ${SITE_URL}. Check: flux get images all -A"
+          exit 1
+
+      - name: Purge Cloudflare cache
+        env:
+          SITE_URL: ${{ vars.BLOG_K8S_URL }}
+          ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_CACHE_PURGE_TOKEN }}
+        run: |
+          if [ -z "$SITE_URL" ] || [ -z "$ZONE_ID" ] || [ -z "$CF_TOKEN" ]; then
+            echo "Cloudflare purge settings not set; skipping purge."
+            exit 0
+          fi
+          purge() {
+            curl -sS -X POST "https://api.cloudflare.com/client/v4/zones/${ZONE_ID}/purge_cache" \
+              -H "Authorization: Bearer ${CF_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "$1"
+          }
+          host="${SITE_URL#https://}"; host="${host%%/*}"
+          # Purge only the blog's hostname so the metrics-api edge cache survives.
+          # If host purges aren't available on the plan, fall back to purging the zone.
+          if purge "{\"hosts\":[\"${host}\"]}" | grep -q '"success":true'; then
+            echo "Purged ${host}."
+          elif purge '{"purge_everything":true}' | grep -q '"success":true'; then
+            echo "Host purge refused; purged the whole zone instead."
+          else
+            echo "::error::Cloudflare cache purge failed."
+            exit 1
+          fi

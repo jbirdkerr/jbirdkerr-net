@@ -19,6 +19,7 @@ Repository-wide guidance for AI agents working in this monorepo. For the human-f
 | Database | `db/supabase/` | Supabase config, schemas, seed data, and timestamped PostgreSQL migrations. |
 | URL shortener | `apps/url-shortener/` | Design spec only; no service implementation or active deployment workflow yet. |
 | AppOps | `infra/appops/` | Pulumi (Go) project that provisions per-app PostgreSQL schemas, roles and grants and publishes credentials to Cloudflare Secrets Store. Applied by hand, not by CI. Read `infra/appops/AGENTS.md` first. |
+| Blog on k8s | `infra/k8s/`, `blog/Dockerfile`, `blog/nginx.conf` | Image build (`blog-image.yml`), Kubernetes and Flux manifests, and cloudflared for serving the blog from the home cluster. Read `infra/k8s/README.md`. Flux commits image tag bumps to `infra/k8s/blog/deployment.yaml`; keep the `$imagepolicy` marker comment. Cache headers in `blog/nginx.conf` set the Cloudflare edge TTLs. |
 | Deployment tooling | `deploy/`, `scripts/` | Main workflow's unit manifest and affected-path detection. The `appops` unit is detection-only (no build or deploy step). |
 
 ## Working agreements
@@ -40,7 +41,7 @@ Repository-wide guidance for AI agents working in this monorepo. For the human-f
 Run checks that cover the files changed; do not claim a check ran unless it did.
 
 - Main CI runs `uv run pre-commit run --all-files`, script tests, and `./pants test ::`.
-- Blog changes: `cd blog && npm ci && npm run build`.
+- Blog changes: `cd blog && npm ci && npm run build`. For `blog/Dockerfile` or `blog/nginx.conf` changes, also `docker build -t blog:dev blog/ && docker run --rm -p 8080:8080 blog:dev` and check routes and `Cache-Control` headers with `curl -I`.
 - DigDog: main CI runs Go vet/tests and the WebAssembly vet/build on every workflow run. Locally, `cd apps/digdog && ./check.sh` runs the same core checks plus `gofmt -l`, which CI does not run.
 - The metrics-worker tests are included in pre-commit and CI; its tests live in `apps/metrics-worker/tests/` (`test_worker.py` for helpers, `test_handlers.py` for routing, the PostHog proxy, and Supabase calls with `fetch` mocked).
 - Boopmaster: main CI runs a Playwright smoke test from `tests/boopmaster/` (kept outside `apps/boopmaster/` so it is not deployed). Locally: `cd tests/boopmaster && npm ci && npx playwright install chromium && npx playwright test`.
