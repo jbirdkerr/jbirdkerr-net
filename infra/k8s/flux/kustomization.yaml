@@ -1,0 +1,12 @@
+# Apply once from your Flux fleet repo (or `kubectl apply -k infra/k8s/flux`).
+# The image* objects need the image controllers: bootstrap Flux with
+#   --components-extra=image-reflector-controller,image-automation-controller
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gitrepository.yaml
+  - kustomization-cloudflared.yaml
+  - kustomization-blog.yaml
+  - imagerepository.yaml
+  - imagepolicy.yaml
+  - imageupdateautomation.yaml

@@ -1,0 +1,20 @@
+# This repo as a Flux source. Image automation pushes tag bumps back to main,
+# so the deploy key needs write access:
+#   flux create secret git jbirdkerr-site-deploy-key --url=ssh://git@github.com/jbirdkerr/jbirdkerr-net
+# then add the printed public key as a deploy key with "Allow write access".
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: jbirdkerr-site
+  namespace: flux-system
+spec:
+  interval: 5m
+  url: ssh://git@github.com/jbirdkerr/jbirdkerr-net
+  ref:
+    branch: main
+  secretRef:
+    name: jbirdkerr-site-deploy-key
+  # Only the k8s manifests matter to the cluster.
+  ignore: |
+    /*
+    !/infra/k8s/
